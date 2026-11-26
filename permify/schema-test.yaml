@@ -1,0 +1,107 @@
+# Unit tests for the authorization model, run with `make validate`.
+# Permify loads the schema from the file path below, so the schema and its
+# tests never drift apart. Path is inside the container (see Makefile).
+schema: /permify/schema.perm
+
+relationships:
+  # organization "acme" roles
+  - organization:acme#admin@user:alice
+  - organization:acme#member@user:bob
+  - organization:acme#billing_manager@user:carol
+
+  # project p1 belongs to acme and is owned by bob, dave can view it
+  - project:p1#org@organization:acme
+  - project:p1#owner@user:bob
+  - project:p1#viewer@user:dave
+
+  # project p2 belongs to acme, nobody but the admin has access... unless public
+  - project:p2#org@organization:acme
+
+  # invoices
+  - invoice:inv-small#org@organization:acme
+  - invoice:inv-big#org@organization:acme
+
+attributes:
+  - project:p2$is_public|boolean:true
+  - invoice:inv-small$amount|integer:2500
+  - invoice:inv-big$amount|integer:25000
+
+scenarios:
+  - name: "organization roles"
+    checks:
+      - entity: "organization:acme"
+        subject: "user:alice"
+        assertions:
+          manage_members: true
+          create_project: true
+          manage_billing: true
+      - entity: "organization:acme"
+        subject: "user:bob"
+        assertions:
+          manage_members: false
+          create_project: true
+          manage_billing: false
+      - entity: "organization:acme"
+        subject: "user:carol"
+        assertions:
+          create_project: false
+          manage_billing: true
+
+  - name: "project access (ReBAC + ABAC)"
+    checks:
+      - entity: "project:p1"
+        subject: "user:bob" # owner
+        assertions:
+          view: true
+          edit: true
+          delete: true
+          share: true
+      - entity: "project:p1"
+        subject: "user:dave" # viewer only
+        assertions:
+          view: true
+          edit: false
+          delete: false
+      - entity: "project:p1"
+        subject: "user:alice" # org admin inherits access
+        assertions:
+          view: true
+          edit: true
+          delete: true
+      - entity: "project:p1"
+        subject: "user:carol" # billing manager, no project role
+        assertions:
+          view: false
+          edit: false
+      - entity: "project:p2"
+        subject: "user:eve" # outsider, but p2 is public
+        assertions:
+          view: true
+          edit: false
+    entity_filters:
+      - entity_type: "project"
+        subject: "user:dave"
+        assertions:
+          view: ["p1", "p2"]
+
+  - name: "invoice access (rule with attribute)"
+    checks:
+      - entity: "invoice:inv-small"
+        subject: "user:carol" # billing manager, amount 2500 <= 10000
+        assertions:
+          view: true
+          pay: true
+      - entity: "invoice:inv-big"
+        subject: "user:carol" # billing manager, amount 25000 > 10000
+        assertions:
+          view: true
+          pay: false
+      - entity: "invoice:inv-big"
+        subject: "user:alice" # admin, no limit
+        assertions:
+          pay: true
+      - entity: "invoice:inv-small"
+        subject: "user:bob" # plain member
+        assertions:
+          view: false
+          pay: false

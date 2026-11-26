@@ -1,0 +1,3 @@
+permify==1.7.5
+fastapi>=0.110
+uvicorn[standard]>=0.29

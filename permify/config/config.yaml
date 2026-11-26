@@ -1,0 +1,38 @@
+# Permify server configuration for the POC.
+# Any key can be overridden by an environment variable, e.g.
+#   database.uri          -> PERMIFY_DATABASE_URI
+#   authn.preshared.keys  -> PERMIFY_AUTHN_PRESHARED_KEYS
+# docker-compose.yml injects the secrets (DB password, API key) that way,
+# so this file holds no secrets.
+
+server:
+  rate_limit: 1000          # requests/second per Permify instance
+  http:
+    enabled: true
+    port: 3476              # REST API (used by the Python service)
+  grpc:
+    port: 3478              # gRPC API (used by the Go service)
+
+logger:
+  level: info
+
+profiler:
+  enabled: false
+
+# Services must send "Authorization: Bearer <key>" on every call.
+authn:
+  enabled: true
+  method: preshared
+  preshared:
+    keys: []                # set via PERMIFY_AUTHN_PRESHARED_KEYS
+
+database:
+  engine: postgres
+  uri: ""                   # set via PERMIFY_DATABASE_URI
+  auto_migrate: true        # creates/updates Permify tables on startup
+  max_connections: 20
+  garbage_collection:
+    enabled: true
+    interval: 200h
+    window: 200h
+    timeout: 5m

@@ -1,0 +1,88 @@
+# Self-hosted Permify + Postgres + two sample services (Go and Python).
+#   docker compose up -d --build
+# Secrets come from .env (copy .env.example to .env first).
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: permify
+      POSTGRES_USER: permify
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    ports:
+      - "5434:5432" # remove in shared environments
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U permify -d permify"]
+      interval: 5s
+      retries: 20
+
+  permify:
+    image: ghcr.io/permify/permify:${PERMIFY_VERSION:-v1.7.6}
+    command: ["serve", "--config", "/config/config.yaml"]
+    environment:
+      PERMIFY_DATABASE_URI: postgres://permify:${POSTGRES_PASSWORD}@postgres:5432/permify?sslmode=disable
+      PERMIFY_AUTHN_PRESHARED_KEYS: ${PERMIFY_API_KEY:?set PERMIFY_API_KEY in .env}
+    volumes:
+      - ./permify/config:/config:ro
+    ports:
+      - "3476:3476" # REST
+      - "3478:3478" # gRPC
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "grpc_health_probe",
+          "-addr",
+          "localhost:3478",
+          "-rpc-header",
+          "authorization: Bearer ${PERMIFY_API_KEY}",
+        ]
+      interval: 5s
+      retries: 30
+      start_period: 10s
+    restart: unless-stopped
+
+  # One-shot job: uploads schema.perm and seeds the demo org, then exits.
+  bootstrap:
+    build: ./go-service
+    entrypoint: ["/usr/local/bin/bootstrap", "-schema", "/schema/schema.perm"]
+    environment:
+      PERMIFY_GRPC_ENDPOINT: permify:3478
+      PERMIFY_API_KEY: ${PERMIFY_API_KEY}
+    volumes:
+      - ./permify:/schema:ro
+    depends_on:
+      permify:
+        condition: service_healthy
+    restart: "no"
+
+  projects-service: # Go, talks to Permify over gRPC
+    build: ./go-service
+    environment:
+      PERMIFY_GRPC_ENDPOINT: permify:3478
+      PERMIFY_API_KEY: ${PERMIFY_API_KEY}
+      LISTEN_ADDR: ":8080"
+    ports:
+      - "8080:8080"
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+
+  billing-service: # Python, talks to Permify over REST
+    build: ./py-service
+    environment:
+      PERMIFY_HTTP_ENDPOINT: http://permify:3476
+      PERMIFY_API_KEY: ${PERMIFY_API_KEY}
+    ports:
+      - "8000:8000"
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+
+volumes:
+  pg-data:

@@ -1,0 +1,59 @@
+// ---------------------------------------------------------------------------
+// Authorization model for the POC.
+//
+// One schema is shared by every service. The Go "projects-service" and the
+// Python "billing-service" both ask Permify questions against it.
+//
+//   organization  -> the customer account (your tenant's company)
+//   project       -> owned by an organization, used by the Go service
+//   invoice       -> owned by an organization, used by the Python service
+// ---------------------------------------------------------------------------
+
+entity user {}
+
+entity organization {
+    // organization-wide roles
+    relation admin @user
+    relation member @user
+    relation billing_manager @user
+
+    permission manage_members = admin
+    permission create_project = admin or member
+    permission manage_billing = admin or billing_manager
+}
+
+entity project {
+    // which organization this project belongs to
+    relation org @organization
+
+    // project-level roles
+    relation owner @user
+    relation editor @user
+    relation viewer @user
+
+    // ABAC: anyone can view a project flagged as public
+    attribute is_public boolean
+
+    permission view   = is_public or viewer or editor or owner or org.admin
+    permission edit   = editor or owner or org.admin
+    permission delete = owner or org.admin
+    permission share  = owner or org.admin
+}
+
+entity invoice {
+    relation org @organization
+
+    // ABAC: invoice amount, written when the invoice is created
+    attribute amount integer
+
+    // anyone who can manage billing on the parent org can view the invoice
+    permission view = org.manage_billing
+
+    // admins can pay any invoice; billing managers only up to the limit
+    permission pay = org.admin or (org.billing_manager and within_payment_limit(amount))
+}
+
+// Billing managers may only pay invoices of 10,000 or less.
+rule within_payment_limit(amount integer) {
+    amount <= 10000
+}
